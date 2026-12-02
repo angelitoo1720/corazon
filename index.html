@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>I love you - Corazón Animado</title>
+    <!-- Cargamos Tailwind CSS para el diseño responsivo y minimalista del botón -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Reseteo básico para asegurar pantalla completa sin barras de desplazamiento */
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            background-color: #000000;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body class="bg-black relative">
+
+    <!-- Lienzo principal donde se dibuja el corazón -->
+    <canvas id="heartCanvas"></canvas>
+
+    <!-- Botón minimalista en la esquina inferior derecha para reiniciar la animación -->
+    <button 
+        id="replayBtn" 
+        class="fixed bottom-5 right-5 z-10 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 active:bg-white/30 text-[#ffb6c1] text-xs font-medium tracking-wider uppercase border border-[#ffb6c1]/30 backdrop-blur-sm transition-all duration-300 cursor-pointer shadow-lg"
+        title="Volver a dibujar el corazón"
+    >
+        Repetir
+    </button>
+
+    <script>
+        /**
+         * Configuración y lógica de dibujo del corazón paramétrico
+         * Replica el comportamiento de Python Turtle en HTML5 Canvas
+         */
+        const canvas = document.getElementById('heartCanvas');
+        const ctx = canvas.getContext('2d');
+        const replayBtn = document.getElementById('replayBtn');
+
+        // Lista precalculada de todos los puntos a dibujar en orden
+        let points = [];
+        let currentIndex = 0;
+        let animationFrameId = null;
+
+        // Parámetros visuales idénticos al script de Python
+        const TEXT_CONTENT = "I love you";
+        const TEXT_COLOR = "#ffb6c1";
+        const TEXT_FONT = "bold 8px Arial";
+        const POINTS_PER_FRAME = 3; // Controla la velocidad de dibujo (3 palabras por fotograma)
+
+        /**
+         * Genera la secuencia exacta de coordenadas usando las ecuaciones paramétricas originales
+         */
+        function generateHeartPoints() {
+            points = [];
+            // Bucle exterior: scale desde 11 hasta 16 (inclusive, igual que range(11, 17) en Python)
+            for (let scale = 11; scale <= 16; scale++) {
+                // Bucle interior: i desde 0 hasta 119 (igual que range(120) en Python)
+                for (let i = 0; i < 120; i++) {
+                    const angle = i * (Math.PI * 2) / 120;
+
+                    const x = 16 * Math.pow(Math.sin(angle), 3) * scale;
+                    const y = (
+                        13 * Math.cos(angle) -
+                        5 * Math.cos(2 * angle) -
+                        2 * Math.cos(3 * angle) -
+                        Math.cos(4 * angle)
+                    ) * scale;
+
+                    points.push({ x, y });
+                }
+            }
+        }
+
+        /**
+         * Calcula el factor de ajuste (fit) y el centro del canvas para que el corazón
+         * siempre quepa completo en cualquier pantalla (móvil, tablet o escritorio).
+         */
+        function getViewportMetrics() {
+            const width = canvas.width / (window.devicePixelRatio || 1);
+            const height = canvas.height / (window.devicePixelRatio || 1);
+
+            const centerX = width / 2;
+            // Desplazamos ligeramente el centro hacia arriba porque el corazón paramétrico
+            // se extiende un poco más hacia abajo que hacia arriba
+            const centerY = height / 2 - (height * 0.03);
+
+            // Dimensiones máximas aproximadas del corazón en unidades matemáticas (cuando scale = 16):
+            // Ancho máximo ~ 512 unidades, Alto máximo ~ 480 unidades.
+            // Añadimos margen para que el texto no toque los bordes de la pantalla.
+            const maxHeartWidth = 560;
+            const maxHeartHeight = 540;
+
+            const scaleX = width / maxHeartWidth;
+            const scaleY = height / maxHeartHeight;
+
+            // Usamos el factor menor para mantener la proporción exacta sin recortes,
+            // limitando a 1.15 máximo en pantallas grandes para conservar la estética original.
+            const fit = Math.min(scaleX, scaleY, 1.15);
+
+            return { width, height, centerX, centerY, fit };
+        }
+
+        /**
+         * Dibuja una sola instancia del texto en las coordenadas transformadas al canvas
+         */
+        function drawSingleWord(point, metrics) {
+            const drawX = metrics.centerX + point.x * metrics.fit;
+            // En Canvas el eje Y crece hacia abajo, por eso restamos (point.y * fit)
+            const drawY = metrics.centerY - point.y * metrics.fit;
+
+            ctx.fillText(TEXT_CONTENT, drawX, drawY);
+        }
+
+        /**
+         * Ajusta la resolución interna del canvas al tamaño de la ventana (soporte Retina/HiDPI)
+         * y redibuja el progreso actual si la ventana cambia de tamaño.
+         */
+        function resizeCanvas() {
+            const dpr = window.devicePixelRatio || 1;
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+
+            canvas.width = width * dpr;
+            canvas.height = height * dpr;
+
+            // Escalamos el contexto para que las coordenadas coincidan con píxeles CSS
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            // Limpiamos fondo negro y configuramos estilos de texto
+            ctx.fillStyle = "#000000";
+            ctx.fillRect(0, 0, width, height);
+
+            ctx.fillStyle = TEXT_COLOR;
+            ctx.font = TEXT_FONT;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+
+            // Si ya había palabras dibujadas antes de redimensionar, las restauramos al instante
+            if (currentIndex > 0) {
+                const metrics = getViewportMetrics();
+                for (let j = 0; j < currentIndex && j < points.length; j++) {
+                    drawSingleWord(points[j], metrics);
+                }
+            }
+        }
+
+        /**
+         * Bucle principal de animación paso a paso usando requestAnimationFrame
+         */
+        function animate() {
+            if (currentIndex < points.length) {
+                const metrics = getViewportMetrics();
+
+                // Dibujamos un pequeño lote de palabras por cada fotograma
+                for (let step = 0; step < POINTS_PER_FRAME && currentIndex < points.length; step++) {
+                    drawSingleWord(points[currentIndex], metrics);
+                    currentIndex++;
+                }
+
+                animationFrameId = requestAnimationFrame(animate);
+            }
+        }
+
+        /**
+         * Inicia o reinicia la animación desde cero
+         */
+        function startAnimation() {
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+            }
+
+            currentIndex = 0;
+            resizeCanvas();
+            animationFrameId = requestAnimationFrame(animate);
+        }
+
+        // Eventos de interacción y ventana
+        window.addEventListener('resize', resizeCanvas);
+        replayBtn.addEventListener('click', startAnimation);
+
+        // Inicialización al cargar la página
+        window.onload = function () {
+            try {
+                generateHeartPoints();
+                startAnimation();
+            } catch (error) {
+                console.error("Error al iniciar la animación del corazón:", error);
+            }
+        };
+    </script>
+</body>
+</html>
